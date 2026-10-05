@@ -14,7 +14,9 @@ React frontend, TypeScript throughout, one app folder.
 ## Contents
 
 - [Features](#features)
+- [Screenshots](#screenshots)
 - [How it works](#how-it-works)
+- [Architecture diagram](#architecture-diagram)
 - [Agents and tools](#agents-and-tools)
 - [Prerequisites](#prerequisites)
 - [Quick start](#quick-start)
@@ -57,7 +59,110 @@ React frontend, TypeScript throughout, one app folder.
 
 ---
 
+## Screenshots
+
+These captures show the chat interface, demo portfolio and LangSmith views. Click any
+image to open it at full resolution. Additional screenshots are in expandable galleries.
+
+### Chat and market data
+
+Financial Q&A with source references, saved conversations and world market movers.
+
+<a href="project-screen-shots/WebApp-4.png">
+  <img src="project-screen-shots/WebApp-4.png" alt="Finance Q&A answer with source references, conversation history and world market gainers" width="960">
+</a>
+
+<details>
+<summary>More chat screenshots: portfolio analysis, market updates and agent progress</summary>
+
+**Portfolio analysis in chat**, alongside Indian market movers.
+
+<a href="project-screen-shots/WebApp-1.png">
+  <img src="project-screen-shots/WebApp-1.png" alt="Assistant explaining portfolio value, profit and loss, and top holdings beside Indian market movers" width="960">
+</a>
+
+**Market update**, with the world market panel selected.
+
+<a href="project-screen-shots/WebApp-2.png">
+  <img src="project-screen-shots/WebApp-2.png" alt="Indian stock market summary in chat with world market gainers and losers in the side panel" width="960">
+</a>
+
+**Agent progress**, shown while the Finance Q&A agent prepares an answer.
+
+<a href="project-screen-shots/WebApp-3.png">
+  <img src="project-screen-shots/WebApp-3.png" alt="Chat showing Planned: Finance Q&A and the generating indicator while an answer is being prepared" width="960">
+</a>
+
+</details>
+
+### Portfolio dashboard
+
+Zerodha Kite demo holdings with summary tiles, allocation and profit and loss per holding.
+
+<a href="project-screen-shots/WebAppProtfolio-1.png">
+  <img src="project-screen-shots/WebAppProtfolio-1.png" alt="Portfolio dashboard with current value, invested value, total profit and loss, allocation and holding performance" width="960">
+</a>
+
+<details>
+<summary>Price history and holdings table</summary>
+
+Select a stock to inspect its price history and compare the holdings in the table.
+
+<a href="project-screen-shots/WebAppProtfolio-2.png">
+  <img src="project-screen-shots/WebAppProtfolio-2.png" alt="WIPRO price history chart and holdings table with quantities, average prices, current values and profit and loss" width="960">
+</a>
+
+</details>
+
+### LangSmith Studio and traces
+
+The supervisor graph connects planning, six specialist agents, review and synthesis.
+
+<a href="project-screen-shots/LangSmit-1.png">
+  <img src="project-screen-shots/LangSmit-1.png" alt="LangSmith Studio graph showing plan, six specialist agents, review and synthesize nodes" width="960">
+</a>
+
+<details>
+<summary>Run history and a detailed execution trace</summary>
+
+**Run history**, showing captured inputs, outputs, status and latency.
+
+<a href="project-screen-shots/LangSmit-2.png">
+  <img src="project-screen-shots/LangSmit-2.png" alt="LangSmith tracing project listing financial assistant runs with inputs, outputs, status and latency" width="960">
+</a>
+
+**Execution trace**, showing planning, portfolio analysis, review and synthesis for a
+portfolio question.
+
+<a href="project-screen-shots/LangSmith-3.png">
+  <img src="project-screen-shots/LangSmith-3.png" alt="Detailed LangSmith portfolio trace with model calls, timings, token counts and the assistant response" width="960">
+</a>
+
+</details>
+
+---
+
 ## How it works
+
+### Architecture diagram
+
+The detailed diagram maps the UI, agent orchestration, tools, local RAG and data services.
+Its original resolution is **5,643 × 5,670 pixels**. The expandable preview displays it at
+900 pixels wide and keeps its aspect ratio; open the original to zoom in on labels and
+connections.
+
+[Open the full-resolution architecture diagram](project-screen-shots/diagram.png)
+
+<details>
+<summary>Expand the detailed architecture diagram</summary>
+
+<a href="project-screen-shots/diagram.png">
+  <img src="project-screen-shots/diagram.png" alt="Detailed architecture connecting the React UI, LangGraph supervisor and six agents, model providers, RAG ingestion and search, ChromaDB, market API and Zerodha Kite" width="900">
+</a>
+
+</details>
+
+### Runtime overview
 
 Four processes run side by side:
 
@@ -74,6 +179,8 @@ Four processes run side by side:
              OpenAI or
              Ollama
 ```
+
+### Supervisor workflow
 
 What happens to each question inside the supervisor graph:
 
