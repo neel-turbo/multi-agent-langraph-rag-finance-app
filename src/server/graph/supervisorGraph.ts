@@ -13,7 +13,7 @@
  * src/server/graph/supervisorGraph.ts
  */
 import { z } from "zod";
-import { createAgent } from "langchain";
+import { createAgent, modelCallLimitMiddleware, toolCallLimitMiddleware } from "langchain";
 import { AIMessage, HumanMessage, SystemMessage, type BaseMessage } from "@langchain/core/messages";
 import {
   Annotation,
@@ -43,6 +43,12 @@ import { getPortfolio } from "../portfolio/kite.js";
 
 // ─────────────────────────── config ───────────────────────────
 const MAX_ROUNDS = 3;
+/** Hard cap on tool calls per specialist run. Past it, tools are blocked and the agent must answer. */
+const MAX_TOOL_CALLS = Number(process.env.AGENT_MAX_TOOL_CALLS ?? 6);
+/** Backstop on model calls per specialist run, in case the model keeps asking for blocked tools. */
+const MAX_MODEL_CALLS = MAX_TOOL_CALLS + 3;
+/** One specialist run (all its model and tool calls). A hung model fails the run instead of the turn. */
+const AGENT_TIMEOUT_MS = Number(process.env.AGENT_TIMEOUT_MS ?? 90_000);
 const NOSTREAM = "langsmith:nostream"; // keeps internal LLM calls out of the UI token stream
 
 export const AGENTS = AGENT_NAMES;
@@ -128,7 +134,7 @@ Always state the jurisdiction and tax year in your answer. Education, not advice
 };
 
 /** ReAct loop shared by every specialist: reason → act (tool) → observe → repeat → answer. */
-const SHARED_RULES = `
+const SHARED_RULES = () => `
 
 Work in a ReAct loop until the task is answered:
 1. Thought: what do I still need to know to answer the task?
@@ -136,7 +142,8 @@ Work in a ReAct loop until the task is answered:
 3. Observation: read the result. Is it relevant, dated, and enough?
 4. Repeat. If a result is empty or off-topic, rephrase the query (more specific terms,
    official names, section numbers) or try your other tool — don't give up after one call.
-Stop when every part of the task is backed by a tool result, or after about 5 tool calls.
+Stop when every part of the task is backed by a tool result. You have at most ${MAX_TOOL_CALLS} tool
+calls; after that, tools are blocked and you must answer with what you have.
 
 Never answer from memory when a tool can verify it. Then reply with concise findings:
 - Cite every fact: [document, page] for knowledge-base passages, the URL for web results.
@@ -304,7 +311,13 @@ the final reply from their findings and your review notes.
   overlap, keep the best-sourced version; where they conflict, say so and explain.
 - Use only the findings provided. Don't add facts of your own.
 - Keep citations: [document, page] for knowledge-base passages, URLs for web results.
-- Surface the review caveats and anything the specialists couldn't find, plainly.
+  These are the only citations allowed. Never cite or mention the findings themselves, the
+  specialists, agents, rounds, the planner or the review: the user doesn't know they exist.
+- Write dates and times for people, e.g. "25 Sep 2026" or "25 Sep 2026, 9:14 PM IST",
+  never raw ISO timestamps like 2026-09-25T15:44:50.958Z.
+- Surface the review caveats and anything that couldn't be found, plainly, as limits of
+  the answer ("I couldn't find…"), not as something a specialist said.
+- Format in Markdown: short paragraphs, bullet lists, and a table when comparing numbers.
 End with a one-line note that this is educational information, not financial advice.`;
 
 // ─────────────────────────── helpers ───────────────────────────
@@ -324,6 +337,10 @@ const formatOutputs = (outputs: AgentOutput[]): string =>
   outputs
     .map((o) => `### ${o.agent} (round ${o.round})\nTask: ${o.query}\n${o.answer}`)
     .join("\n\n");
+
+/** For the final answer: no agent names or rounds, which the model would otherwise cite. */
+const formatFindings = (outputs: AgentOutput[]): string =>
+  outputs.map((o, i) => `### Finding ${i + 1}\nQuestion: ${o.query}\n${o.answer}`).join("\n\n");
 
 function fanOut(state: SupervisorStateType): Send[] {
   const context = formatOutputs(state.agentOutputs);
@@ -400,7 +417,11 @@ function makeAgentNode(name: AgentName) {
     createAgent({
       model,
       tools: AGENT_TOOLS[name] as never,
-      systemPrompt: AGENT_PROMPTS[name] + SHARED_RULES,
+      systemPrompt: AGENT_PROMPTS[name] + SHARED_RULES(),
+      middleware: [
+        toolCallLimitMiddleware({ runLimit: MAX_TOOL_CALLS, exitBehavior: "continue" }),
+        modelCallLimitMiddleware({ runLimit: MAX_MODEL_CALLS, exitBehavior: "end" }),
+      ],
     });
   const agent = build(getModel("agent"));
   const backupModel = getFallbackModel("agent");
@@ -420,7 +441,10 @@ function makeAgentNode(name: AgentName) {
     }
 
     const run = async (runner: typeof agent): Promise<string> => {
-      const result = await runner.invoke({ messages: [new HumanMessage(content)] }, { tags: [NOSTREAM] });
+      const result = await runner.invoke(
+        { messages: [new HumanMessage(content)] },
+        { tags: [NOSTREAM], timeout: AGENT_TIMEOUT_MS }
+      );
       const messages = result.messages as BaseMessage[];
       return toText(messages[messages.length - 1].content);
     };
@@ -457,6 +481,20 @@ const HOLDING_COLUMNS = [
   "weightPct",
 ] as const satisfies readonly (keyof Holding)[];
 
+/** "25 Sep 2026, 9:14 pm IST" — what the agents and the user should see, not an ISO string. */
+function readableTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return `${date.toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  })} IST`;
+}
+
 /** The user's Kite holdings as compact JSON for the portfolio agent, or why they're missing. */
 async function holdingsBlock(): Promise<string> {
   try {
@@ -465,7 +503,7 @@ async function holdingsBlock(): Promise<string> {
     // models (4K context) read it reliably where the object form made them ramble.
     const rows = holdings.map((h) => HOLDING_COLUMNS.map((column) => h[column]));
     const json = JSON.stringify({ totals, columns: HOLDING_COLUMNS, rows });
-    return `\n\nHoldings JSON (${source}, fetched ${fetchedAt}):\n${json}`;
+    return `\n\nHoldings JSON (${source}, fetched ${readableTime(fetchedAt)}):\n${json}`;
   } catch (error) {
     return `\n\nHoldings JSON: unavailable (${(error as Error).message}). Say so, and don't guess the holdings.`;
   }
@@ -476,7 +514,10 @@ async function review(state: SupervisorStateType): Promise<Update> {
   const { round, agentOutputs: outputs, pending, userProfile } = state;
 
   // 1) Release dependent tasks whose inputs now exist. Deterministic, no LLM call.
-  const done = new Set<AgentName>(outputs.map((o) => o.agent));
+  // An agent counts as done only once it has answered AND has no task of its own still waiting,
+  // so a task that depends on "portfolio" doesn't start after only the first of two portfolio tasks.
+  const waiting = new Set<AgentName>(pending.map((t) => t.agent));
+  const done = new Set<AgentName>(outputs.map((o) => o.agent).filter((agent) => !waiting.has(agent)));
   const ready = pending.filter((t) => t.dependsOn.every((d) => done.has(d)));
   if (ready.length && round < MAX_ROUNDS) {
     return {
@@ -486,6 +527,15 @@ async function review(state: SupervisorStateType): Promise<Update> {
     };
   }
 
+  // Anything still pending now will never run (budget spent, or its inputs can't arrive).
+  // Say so, so the final answer admits the gap instead of silently skipping part of the question.
+  const dropped = pending.length
+    ? `These parts of the question were not answered and must be named as gaps: ${pending
+        .map((t) => `"${t.query}"`)
+        .join("; ")}.`
+    : "";
+  const withDropped = (notes: string): string => [notes, dropped].filter(Boolean).join("\n");
+
   // 2) Fast path: one agent answered a simple question.
   if (outputs.length === 1 && !pending.length && round === 1) {
     return { dispatch: [], reviewNotes: "" };
@@ -493,7 +543,11 @@ async function review(state: SupervisorStateType): Promise<Update> {
 
   // 3) Budget exhausted.
   if (round >= MAX_ROUNDS) {
-    return { dispatch: [], reviewNotes: "Review budget reached. Flag unresolved gaps or conflicts." };
+    return {
+      dispatch: [],
+      pending: [],
+      reviewNotes: withDropped("Review budget reached. Flag unresolved gaps or conflicts."),
+    };
   }
 
   // 4) Cross-agent critique.
@@ -514,7 +568,7 @@ async function review(state: SupervisorStateType): Promise<Update> {
       reviewNotes: result.notesForSynthesis,
     };
   }
-  return { dispatch: [], reviewNotes: result.notesForSynthesis };
+  return { dispatch: [], pending: [], reviewNotes: withDropped(result.notesForSynthesis) };
 }
 
 /** Small talk was answered in plan() — nothing to dispatch means we're done. */
@@ -526,14 +580,16 @@ const routeAfterReview =(state: SupervisorStateType): Send[] | "synthesize" =>
 
 async function synthesize(state: SupervisorStateType): Promise<Update> {
   // Not tagged NOSTREAM: these are the tokens the user sees streaming in.
-  const response = (await synthesizer.invoke([
+  const response = (await synthesizer.invoke(
+    [
     new SystemMessage(SYNTH_PROMPT),
     new HumanMessage(
       `User question:\n${lastUserText(state.messages)}\n\n` +
-        `Specialist findings:\n${formatOutputs(state.agentOutputs)}\n\n` +
-        `Reviewer notes:\n${state.reviewNotes || "None"}`
-    ),
-  ])) as AIMessage;
+        `Findings:\n${formatFindings(state.agentOutputs)}\n\n` +
+        `Review notes:\n${state.reviewNotes || "None"}`
+      ),
+    ]
+  )) as AIMessage;
   return { messages: [new AIMessage({ content: toText(response.content), name: "supervisor" })] };
 }
 

@@ -73,15 +73,20 @@ export interface ChunkMetadata {
 
 function buildWhere(fields: Record<string, string | undefined>): Where | undefined {
   const conditions: Where[] = Object.entries(fields)
-    .filter((entry): entry is [string, string] => !!entry[1] && entry[1] !== "general")
-    .map(([field, value]) => ({ [field]: value }));
+    .filter((entry): entry is [string, string] => !!entry[1] && !(entry[0] === "domain" && entry[1] === "general"))
+    .map(([field, value]): Where =>
+      // Documents ingested as "general" cover every topic, so they match any domain filter.
+      field === "domain" ? { domain: { $in: [value, "general"] } } : { [field]: value }
+    );
   if (!conditions.length) return undefined;
   return conditions.length === 1 ? conditions[0] : { $and: conditions };
 }
 
 const ragSchema = z.object({
   query: z.string().describe("What to look for, phrased as a question or topic."),
-  domain: z.enum(["general", "tax", "investing"]).describe("Narrows the search."),
+  domain: z
+    .enum(["general", "tax", "investing"])
+    .describe("Narrows the search. general searches every document; general documents match any domain."),
   jurisdiction: z.string().optional().describe("e.g. IN, US. Use for tax questions."),
   taxYear: z.string().optional().describe("e.g. 2025. Use when the year matters."),
   tablesOnly: z

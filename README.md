@@ -52,8 +52,8 @@ React frontend, TypeScript throughout, one app folder.
   history and a holdings table.
 - **Conversations.** "New conversation" starts a fresh chat. Past chats are listed in a side
   panel and can be reopened and continued at any time.
-- **Memory.** Every chat is checkpointed by the LangGraph server, and user profiles persist
-  across chats.
+- **Memory.** Every chat is checkpointed by the LangGraph server. Your profile (risk level,
+  time horizon, country), set under "Your profile" in the chat sidebar, persists across chats.
 - **Responsive UI.** Three columns on desktop, two on tablets, one on phones (the
   conversation list folds into a toggle).
 
@@ -194,11 +194,13 @@ plan ──Send──▶ agents (parallel) ──▶ review ──┬──Send�
    the planner splits the question into tasks and assigns each one to the specialist whose
    tools can answer it. A task can depend on another task's result.
 2. **agents**: each assigned specialist runs a ReAct loop (think, call a tool, observe,
-   repeat) and returns cited findings. Independent agents run in parallel.
+   repeat) and returns cited findings. Independent agents run in parallel. Each run is capped
+   at 6 tool calls (`AGENT_MAX_TOOL_CALLS`) and 90 seconds (`AGENT_TIMEOUT_MS`).
 3. **review**: releases tasks whose dependencies are now met, then cross-checks the findings
    for contradictions, gaps and unsourced numbers. It can send follow-up tasks for up to
-   3 rounds.
-4. **synthesize**: merges everything into one answer and streams it to the browser.
+   3 rounds. Tasks that never get to run are passed on as gaps, so the answer says so.
+4. **synthesize**: merges everything into one answer and streams it to the browser, where
+   it is rendered as Markdown.
 
 The code is in `src/server/graph/supervisorGraph.ts`.
 
@@ -323,8 +325,8 @@ curl http://localhost:8000/api/v2/heartbeat
   (default `http://localhost:8000`). Without it, ingest fails to connect.
 - **If Chroma is down while you chat**, the app still works: `rag_search` falls back to web
   search, and answers cite web pages instead of your documents.
-- **Keep `local-db-data/` out of git.** It's a large, machine-specific database, so add it
-  to `.gitignore`.
+- **`local-db-data/` is not in git** (see `.gitignore`). It's a large, machine-specific
+  database: build your own with `npm run ingest`.
 
 ---
 
@@ -399,7 +401,7 @@ npm run ingest -- pdfs/scanned_form.pdf --ocr      # a scanned (image-only) PDF
 
 | Flag             | Values                            | Default   | Stored as metadata | Purpose                                                |
 | ---------------- | --------------------------------- | --------- | ------------------ | ------------------------------------------------------ |
-| `--domain`       | `general` \| `tax` \| `investing` | `general` | `domain`           | Lets agents narrow their search (Tax searches `tax`)   |
+| `--domain`       | `general` \| `tax` \| `investing` | `general` | `domain`           | Lets agents narrow their search. `general` documents match every domain |
 | `--jurisdiction` | e.g. `IN`, `US`                   | none      | `jurisdiction`     | Filters tax searches by country                        |
 | `--tax-year`     | e.g. `2025`                       | none      | `taxYear`          | Filters tax searches by year                           |
 | `--ocr`          | (flag)                            | off       | none               | Reads text from images, for scanned PDFs. Much slower. |
@@ -541,6 +543,7 @@ running.
 | Situation                                                                 | What to do                                                                                              |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | You add a new PDF                                                         | `npm run ingest -- pdfs/new.pdf --domain …`. Existing chunks are kept.                                  |
+| You ingested a PDF with the wrong `--domain`                              | `npm run retag -- file.pdf --domain general` updates its chunks in place, without embedding again.     |
 | You re-run ingest on the **same, unchanged** file (e.g. to fix its flags) | It has the same `docId`, so its old chunks are deleted and replaced. No duplicates.                     |
 | You **edit** a PDF and ingest it again                                    | The edited file has a new `docId`, so **the old version's chunks stay**. Delete them first (below).     |
 | You change `EMBED_MODEL`                                                  | Delete the collection and ingest **everything** again. Vectors from different models can't be compared. |
@@ -608,8 +611,9 @@ every day, so you'll need a new token each trading day.
   reload. If the server no longer has that thread, the chat starts a new one.
 - The dev server stores threads under `.langgraph_api/` on local disk.
 - The user is hardcoded as `userId = "u1"` in `src/App.tsx` until authentication is added.
-- **Long-term profile:** the planner reads `["users", <user_id>] / "profile"` from the
-  LangGraph store (risk, horizon, jurisdiction, …) and passes it to the agents.
+- **Long-term profile:** "Your profile" in the chat sidebar (`src/components/ProfileForm.tsx`)
+  saves risk level, time horizon and country to `["users", <user_id>] / "profile"` in the
+  LangGraph store. The planner reads it on every question and passes it to the agents.
 
 ---
 
@@ -780,6 +784,9 @@ Every setting is an environment variable in `.env`.
 | `<ROLE>_PROVIDER`          | `LLM_PROVIDER`           | `PLANNER_`, `AGENT_` (`REVIEWER_`, `SYNTHESIZER_` unused) |
 | `<ROLE>_MODEL`             | that provider's model    | Per-role model override                                   |
 | `<ROLE>_FALLBACK_PROVIDER` | `LLM_FALLBACK_PROVIDER`  | Per-role fallback, or `none`                              |
+| `MODEL_TIMEOUT_MS`         | `60000`                  | Per planner/review/answer call; the fallback gets its own |
+| `AGENT_TIMEOUT_MS`         | `90000`                  | Per specialist run, all its model and tool calls          |
+| `AGENT_MAX_TOOL_CALLS`     | `6`                      | Hard cap on tool calls per specialist run                 |
 
 ### Search and RAG
 
@@ -838,6 +845,7 @@ Anything prefixed `VITE_` is visible in the browser. Never put a secret there.
 | `npm run dev:graph` | LangGraph dev server only (port 2024)              |
 | `npm run dev:api`   | Market and portfolio API only (port 8787)          |
 | `npm run ingest`    | Ingests PDFs into ChromaDB                         |
+| `npm run retag`     | Changes the `domain` of an ingested PDF's chunks   |
 | `npm run typecheck` | Type-checks the browser and server projects        |
 | `npm run build`     | Type-checks, then builds the frontend into `dist/` |
 | `npm run preview`   | Serves the built frontend                          |
@@ -858,6 +866,7 @@ src/
     PortfolioScreen.tsx     tiles, charts, holdings table
     MarketMarquee.tsx       sticky ticker
     MoversPanel.tsx         top gainers and losers
+    ProfileForm.tsx         risk / horizon / country, saved to the LangGraph store
     Sparkline.tsx           tiny SVG chart
   hooks/                    browser only
     langgraph.ts            shared LangGraph SDK client
@@ -870,12 +879,12 @@ src/
       supervisorGraph.ts    plan → agents → review → synthesize
       models.ts             per-role model registry and fallbacks
     tools/                  what agents can call (RAG, market, search, calculators)
-    rag/                    PDF parsing, chunking, embedding, ingest CLI
+    rag/                    PDF parsing, chunking, embedding, ingest and retag CLIs
     market/                 providers (Yahoo, Twelve Data, Alpha Vantage), watchlists
     portfolio/kite.ts       Zerodha Kite holdings → PortfolioSnapshot
     api/server.ts           HTTP API for the browser
 langgraph.json              registers the `supervisor` graph for the LangGraph server
-local-db-data/              ChromaDB data (your embedded PDFs)
+local-db-data/              ChromaDB data (your embedded PDFs; not in git)
 pdfs/                       source PDFs to ingest
 ```
 
@@ -910,5 +919,13 @@ compile error instead of a leaked API key.
   not F&O positions.
 - There's no authentication yet: `userId` is hardcoded in `src/App.tsx`, so all
   conversations belong to one user.
+- Web search results go into the agents' prompts as they are, so a web page could try to
+  give the agents instructions. Fine on your own machine; fix it before hosting the app.
 - The LangGraph dev server is meant for local development. For production, deploy the
   graph to LangSmith Deployment (or your own server) with a persistent checkpointer.
+
+---
+
+## License
+
+[MIT](LICENSE)

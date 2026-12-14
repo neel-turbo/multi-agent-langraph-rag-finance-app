@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 
 import ConversationList from "./ConversationList.js";
 import MoversPanel from "./MoversPanel.js";
+import ProfileForm from "./ProfileForm.js";
 import SupervisorChat from "./SupervisorChat.js";
 
 const STORAGE_KEY = "threadId";
@@ -69,6 +70,7 @@ export default function ChatScreen({ userId }: { userId: string }) {
           onSelect={(id) => id !== threadId && open(id)}
           onNew={() => open(null)}
         />
+        <ProfileForm userId={userId} />
       </aside>
 
       <main className="app-main">

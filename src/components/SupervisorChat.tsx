@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useStream } from "@langchain/langgraph-sdk/react";
 import type { Message } from "@langchain/langgraph-sdk";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 import { AGENT_LABELS, type AgentName, type Task } from "../shared/types.js";
 import { LANGGRAPH_URL as API_URL } from "../hooks/langgraph.js";
@@ -18,8 +20,6 @@ function describeUpdate(
   data: Partial<SupervisorState> | undefined,
 ): string | null {
   const next = (data?.dispatch ?? []).map((task) => AGENT_LABELS[task.agent]);
-  console.log("Agent :==> " + node);
-  console.log("Agent Data:==> " + JSON.stringify(data));
 
   if (node === "plan") return `Planned: ${next.join(", ")}`;
   if (node === "review")
@@ -30,6 +30,12 @@ function describeUpdate(
   if (node in AGENT_LABELS)
     return `${AGENT_LABELS[node as AgentName]} finished`;
   return null;
+}
+
+function messageText(message: Message): string {
+  return typeof message.content === "string"
+    ? message.content
+    : message.content.map((block) => ("text" in block ? block.text : "")).join("");
 }
 
 export interface SupervisorChatProps {
@@ -82,8 +88,6 @@ export default function SupervisorChat({
   }, [thread.isLoading, onRunEnd]);
 
   const send = (): void => {
-    console.log("send :==> Clicked");
-
     const text = input.trim();
     if (!text || thread.isLoading) return;
     setInput("");
@@ -136,15 +140,24 @@ export default function SupervisorChat({
               padding: "10px 14px",
               borderRadius: 12,
               maxWidth: "85%",
-              whiteSpace: "pre-wrap",
+              // The user's own text keeps its line breaks; answers are Markdown.
+              whiteSpace: message.type === "human" ? "pre-wrap" : "normal",
               lineHeight: 1.6,
             }}
+            className={message.type === "ai" ? "markdown" : undefined}
           >
-            {typeof message.content === "string"
-              ? message.content
-              : message.content
-                  .map((block) => ("text" in block ? block.text : ""))
-                  .join("")}
+            {message.type === "human" ? (
+              messageText(message)
+            ) : (
+              <Markdown
+                remarkPlugins={[remarkGfm]}
+                components={{
+                  a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
+                }}
+              >
+                {messageText(message)}
+              </Markdown>
+            )}
           </div>
         ))}
       </div>

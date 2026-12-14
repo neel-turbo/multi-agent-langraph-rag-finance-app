@@ -41,6 +41,13 @@ interface RoleConfig extends ModelChoice {
   fallback: ModelChoice | null;
 }
 
+/**
+ * Each planner / review / final-answer call. Set per model, not per call, so a primary that
+ * hangs times out and the fallback still gets its own full budget. Agent runs have their own
+ * limit (AGENT_TIMEOUT_MS in supervisorGraph.ts).
+ */
+const MODEL_TIMEOUT_MS = Number(process.env.MODEL_TIMEOUT_MS ?? 60_000);
+
 const OLLAMA_BASE_URL = process.env.OLLAMA_BASE_URL ?? "http://localhost:11434";
 
 /** Each provider's model when a role doesn't name one. */
@@ -190,9 +197,12 @@ export function structuredWithFallback<T extends Record<string, unknown>>(
   name: string,
 ): Runnable<BaseLanguageModelInput, T> {
   const { provider, fallback } = CONFIG[role];
-  const main = structured(primary[role], provider, schema, name);
+  const main = structured(primary[role], provider, schema, name).withConfig({ timeout: MODEL_TIMEOUT_MS });
   const backupModel = secondary[role];
-  const backup = backupModel && fallback ? structured(backupModel, fallback.provider, schema, name) : null;
+  const backup =
+    backupModel && fallback
+      ? structured(backupModel, fallback.provider, schema, name).withConfig({ timeout: MODEL_TIMEOUT_MS })
+      : null;
   return backup ? main.withFallbacks([backup]) : main;
 }
 
@@ -200,7 +210,7 @@ export function structuredWithFallback<T extends Record<string, unknown>>(
 export function chatWithFallback(
   role: Role,
 ): Runnable<BaseLanguageModelInput, unknown> {
-  const main = primary[role];
-  const backup = secondary[role];
+  const main = primary[role].withConfig({ timeout: MODEL_TIMEOUT_MS });
+  const backup = secondary[role]?.withConfig({ timeout: MODEL_TIMEOUT_MS });
   return backup ? main.withFallbacks([backup]) : main;
 }

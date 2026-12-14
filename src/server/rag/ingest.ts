@@ -142,7 +142,13 @@ function parseArgs(argv: string[]): IngestFlags {
   for (let i = 0; i < rest.length; i++) {
     const key = rest[i].replace(/^--/, "");
     if (key === "ocr") flags.ocr = true;
-    else if (key === "domain") flags.domain = rest[++i] as IngestFlags["domain"];
+    else if (key === "domain") {
+      const domain = rest[++i];
+      if (!["general", "tax", "investing"].includes(domain)) {
+        throw new Error(`--domain must be general, tax or investing (got "${domain}").`);
+      }
+      flags.domain = domain as IngestFlags["domain"];
+    }
     else if (key === "jurisdiction") flags.jurisdiction = rest[++i];
     else if (key === "tax-year") flags.taxYear = rest[++i];
   }
